@@ -2,7 +2,7 @@ import polars as pl
 from PySide6.QtCore import Qt, QAbstractTableModel, QModelIndex
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QGroupBox, QTableView, QPushButton,
-    QHeaderView, QAbstractItemView,
+    QHeaderView, QAbstractItemView, QWidget,
 )
 from .app import get_app
 
@@ -33,65 +33,82 @@ class PolarsModel(QAbstractTableModel):
             return self._cols[section]
         return None
 
-def make_table(df: pl.DataFrame, max_rows=15, selectable=False) -> QTableView:
+def make_table(df: pl.DataFrame, max_rows=6, selectable=False) -> QTableView:
     view = QTableView()
     view.setModel(PolarsModel(df))
     view.setAlternatingRowColors(True)
     view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-    view.verticalHeader().setVisible(False)
+
+    # fixed row height, so the height computation below is exact
+    ROW_H = 30
+    vh = view.verticalHeader()
+    vh.setVisible(False)
+    vh.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+    vh.setDefaultSectionSize(ROW_H)
 
     header = view.horizontalHeader()
     header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     header.setStretchLastSection(True)
 
+    # scrolling
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+
+    scrollbar_css = """
+        QScrollBar:vertical { background: #2a2a2a; width: 14px; margin: 0; }
+        QScrollBar::handle:vertical { background: #888; min-height: 30px; border-radius: 6px; margin: 2px; }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
+
+        QScrollBar:horizontal { background: #2a2a2a; height: 14px; margin: 0; }
+        QScrollBar::handle:horizontal { background: #888; min-width: 30px; border-radius: 6px; margin: 2px; }
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }
+    """
+
     if selectable:
         view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectColumns)
-        view.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)  # click toggles, drag selects groups
+        view.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         header.setSectionsClickable(True)
         view.setStyleSheet(
-            "QTableView::item:selected { background-color: #8fd18f; color: black; }"
-            "QHeaderView::section:checked { background-color: #5fae5f; color: black; }"
+            scrollbar_css
+            + "QTableView::item:selected { background-color: #8fd18f; color: black; }"
+            + "QHeaderView::section:checked { background-color: #5fae5f; color: black; }"
         )
     else:
         view.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        view.setStyleSheet(scrollbar_css)
 
+    # height = visible rows + header (+ the scrollbar strip only when rows overflow)
     n = max(min(df.height, max_rows), 1)
-    view.setFixedHeight(
-        n * view.verticalHeader().defaultSectionSize()
-        + header.sizeHint().height()
-        + view.horizontalScrollBar().sizeHint().height()
-        + 2 * view.frameWidth()
-    )
+    extra = 14 if df.height > max_rows else 0
+    view.setFixedHeight(n * ROW_H + header.sizeHint().height() + 2 * view.frameWidth() + extra)
     return view
 
 
-def show_dataframes_stacked(dfs: dict, title="DataFrames", max_rows=15, select_from=None) -> list[str]:
-    """Show the tables. If select_from is a key of dfs, columns of that table
-    can be selected and are returned when OK is clicked."""
-    get_app()
-    dialog = QDialog()
-    dialog.setWindowTitle(title)
-    layout = QVBoxLayout(dialog)
+
+def build_tables_widget(dfs: dict, max_rows=6, select_from=None):
+    """Stacked group boxes with tables. Returns (widget, selectable_view_or_None)."""
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(0, 0, 0, 0)
 
     selectable_view = None
     for name, df in dfs.items():
-        box = QGroupBox(name + ("  (click or drag to select columns you want to see at the end result.)" if name == select_from else ""))
+        is_sel = name == select_from
+        box = QGroupBox(name + ("  (click or drag to select columns)" if is_sel else ""))
         box_layout = QVBoxLayout(box)
-        view = make_table(df, max_rows, selectable=(name == select_from))
-        if name == select_from:
+        view = make_table(df, max_rows, selectable=is_sel)
+        if is_sel:
             selectable_view = view
         box_layout.addWidget(view)
         layout.addWidget(box)
+    return page, selectable_view
 
-    ok = QPushButton("OK")
-    ok.clicked.connect(dialog.accept)
-    layout.addWidget(ok)
 
-    dialog.resize(1000, dialog.sizeHint().height())
-
-    if not dialog.exec() or selectable_view is None:
-        return []
-
-    cols = selectable_view.model()._cols
-    picked = sorted(idx.column() for idx in selectable_view.selectionModel().selectedColumns())
+def selected_columns(view: QTableView) -> list[str]:
+    cols = view.model()._cols
+    picked = sorted(idx.column() for idx in view.selectionModel().selectedColumns())
     return [cols[i] for i in picked]

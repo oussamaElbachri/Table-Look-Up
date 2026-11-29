@@ -1,16 +1,35 @@
 import polars as pl
 
-def unique_values_table(df: pl.LazyFrame, cols: list[str] = None) -> pl.DataFrame:
-    if cols:
-        res = df.select(
-            [pl.col(c).unique().sort().cast(pl.Utf8).implode() for c in cols]
-        ).collect()
+MAX_UNIQUE = 10
 
-        uniques = {c: res[c][0].to_list() for c in cols if len(res[c][0]) < 7}
-        
-    max_len = min(max([len(v) for v in uniques.values()]), 7)
-    padded = {
-            c: [(None if x is None else x) for x in v] + [None] * (max_len - len(v))
-            for c, v in uniques.items()
-        }
-    return pl.DataFrame(padded)
+def unique_values(df: pl.LazyFrame, cols: list[str], limit: int = MAX_UNIQUE) -> dict[str, list[str]]:
+    """Sorted unique values (as text) per column. Columns with more than `limit`
+    unique values (ID-like, amounts...) are left out."""
+    if not cols:
+        return {}
+
+    res = df.select(
+        [
+            pl.col(c).drop_nulls().unique().head(limit + 1).sort().cast(pl.Utf8).implode()
+            for c in cols
+        ]
+    ).collect()
+
+    out = {}
+    for c in cols:
+        vals = res[c][0].to_list()
+        if len(vals) <= limit:
+            out[c] = vals
+    return out
+
+
+def unique_values_table(df: pl.LazyFrame, cols: list[str], limit: int = MAX_UNIQUE) -> pl.DataFrame:
+    uniques = unique_values(df, cols, limit)
+    if not uniques:
+        return pl.DataFrame()
+
+    max_len = max(len(v) for v in uniques.values())
+    return pl.DataFrame(
+        {c: v + [None] * (max_len - len(v)) for c, v in uniques.items()},
+        schema={c: pl.Utf8 for c in uniques},
+    )
