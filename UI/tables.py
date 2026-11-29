@@ -75,7 +75,7 @@ def show_dataframes_stacked(dfs: dict, title="DataFrames", max_rows=15, select_f
 
     selectable_view = None
     for name, df in dfs.items():
-        box = QGroupBox(name + ("  (click or drag to select columns)" if name == select_from else ""))
+        box = QGroupBox(name + ("  (click or drag to select columns you want to see at the end result.)" if name == select_from else ""))
         box_layout = QVBoxLayout(box)
         view = make_table(df, max_rows, selectable=(name == select_from))
         if name == select_from:

@@ -11,7 +11,7 @@ def main():
     cols = df.collect_schema().names()
 
     n_unique_row = df.select(
-    pl.lit("n_unique").alias("statistic"),
+    pl.lit("Number of unique values").alias("statistic"),
     pl.all().n_unique().cast(pl.Float64),
     )
 
@@ -19,16 +19,17 @@ def main():
     selected = show_dataframes_stacked(
     {
         "header": df.head(5).collect(),
-        "Nbr of unique values": pl.concat(
+        "Stats": pl.concat(
             [df.describe(percentiles=None).filter(pl.col("statistic") != "std"), n_unique_row],
             how="diagonal_relaxed",
         ),
+        "unique values (if  count of unique) < 5" : unique_values_table(df, cols)
     },
     select_from="header",
-)
+    )
+    print(selected)
     if not selected:
         return
-    
 
     
 
